@@ -1,7 +1,12 @@
-import type { PlayerStatus } from '../hooks/usePlayer'
+import type { AudioStatus, Preparing } from '../hooks/useAudioPlayer'
+import { piperVoice } from '../lib/piper/catalog'
 
 interface Props {
-  status: PlayerStatus
+  status: AudioStatus
+  preparing: Preparing | null
+  error: string | null
+  /** Con voces neuronales: avisar que se puede bloquear la pantalla. */
+  lockScreenReady: boolean
   current: number
   total: number
   rate: number
@@ -13,9 +18,48 @@ interface Props {
   onNext: () => void
 }
 
-export function PlayerBar({ status, current, total, rate, onRate, onPlay, onPause, onResume, onPrev, onNext }: Props) {
+export function PlayerBar({
+  status,
+  preparing,
+  error,
+  lockScreenReady,
+  current,
+  total,
+  rate,
+  onRate,
+  onPlay,
+  onPause,
+  onResume,
+  onPrev,
+  onNext,
+}: Props) {
   return (
     <div className="player">
+      {(preparing || error || (lockScreenReady && (status === 'playing' || status === 'waiting'))) && (
+        <div className="player-note small">
+          {preparing ? (
+            preparing.download ? (
+              <>
+                Descargando la voz {piperVoice(preparing.download.model).label.split(' (')[0]}…{' '}
+                {Math.round(preparing.download.loaded / 1e6)}
+                {preparing.download.total ? ` de ${Math.round(preparing.download.total / 1e6)}` : ''} MB (solo la
+                primera vez)
+              </>
+            ) : (
+              <>
+                Preparando el audio… {preparing.done} de {preparing.total} bloques
+                <progress max={preparing.total} value={preparing.done} />
+              </>
+            )
+          ) : error ? (
+            <span className="error">{error}</span>
+          ) : status === 'waiting' ? (
+            <>Tu turno. Para seguir: "Continuar", ▶ en la pantalla de bloqueo o el botón de los auriculares.</>
+          ) : (
+            <>🔒 Ya podés bloquear el teléfono: sigue sonando y se maneja desde la pantalla de bloqueo o los auriculares.</>
+          )}
+        </div>
+      )}
       <div className="player-buttons">
         <button className="icon" onClick={onPrev} aria-label="Anterior" title="Anterior">
           ⏮

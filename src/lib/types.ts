@@ -30,6 +30,23 @@ export interface VoiceSettings {
   rate: number
 }
 
+/** Voz neuronal (Piper): genera audio que sigue sonando con la pantalla bloqueada. */
+export interface NeuralVoice {
+  /** Clave de PIPER_VOICES. */
+  voice: string
+  pitch: number
+  rate: number
+}
+
+/**
+ * system: voces del navegador (instantáneas, se cortan al bloquear el teléfono).
+ * neural: voces Piper descargadas; se prepara el audio de la escena y suena bloqueado.
+ */
+export type VoiceEngine = 'system' | 'neural'
+
+/** Qué parte del guion se prepara como audio. */
+export type AudioRange = 'scene' | 'act' | 'all'
+
 /** Qué hace la app cuando le toca hablar al personaje del actor. */
 export type MyLineMode = 'wait' | 'silence' | 'read'
 
@@ -43,4 +60,8 @@ export interface Settings {
   myLineMode: MyLineMode
   hideMyLines: boolean
   globalRate: number
+  engine: VoiceEngine
+  neuralVoices: Record<string, NeuralVoice>
+  neuralNarrator: NeuralVoice
+  audioRange: AudioRange
 }

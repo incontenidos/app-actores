@@ -17,6 +17,10 @@ export const defaultSettings: Settings = {
   myLineMode: 'wait',
   hideMyLines: false,
   globalRate: 1,
+  engine: 'system',
+  neuralVoices: {},
+  neuralNarrator: { voice: 'es_ES-sharvard-medium#M', pitch: 1, rate: 1 },
+  audioRange: 'scene',
 }
 
 /** Se guarda solo en este navegador (localStorage); nada sale del dispositivo. */

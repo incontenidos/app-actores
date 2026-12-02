@@ -30,6 +30,23 @@ Para instalarla como app: abrí el link y
 - **Android (Chrome)**: menú ⋮ → *Agregar a la pantalla principal* / *Instalar app*.
 - **iPhone (Safari)**: botón Compartir → *Agregar a inicio*.
 
+## Con el teléfono bloqueado (voces neuronales)
+
+Las voces del navegador se cortan al bloquear la pantalla. Para ensayar con el teléfono en el bolsillo,
+en **Voces → Motor de voz** elegí **Voces neuronales**:
+
+- Usa voces [Piper](https://github.com/rhasspy/piper) (gratuitas, de código abierto) que corren **en el teléfono**,
+  sin servidores. La primera vez se descargan (~110 MB con la voz por defecto; mejor con wifi) y quedan guardadas.
+- Al tocar ▶ la app **prepara el audio de la escena** (o del acto, o de la obra) y lo reproduce como un archivo,
+  igual que un podcast: **sigue sonando con la pantalla bloqueada**.
+- Se maneja desde la **pantalla de bloqueo o los auriculares**: ▶/⏸, ⏭ siguiente parlamento, ⏮ anterior.
+- En modo *Esperarme*, el audio se pausa en tus parlamentos; para seguir, tocá ▶ en la pantalla de bloqueo
+  o el botón de los auriculares.
+
+Técnicamente: texto → fonemas con espeak-ng (WebAssembly) → audio con el modelo ONNX (onnxruntime-web),
+todo dentro de un Web Worker (`src/lib/piper/`). El audio de cada tramo se arma en un WAV (`src/lib/track.ts`)
+y se reproduce con un `<audio>` + Media Session API (`src/hooks/useAudioPlayer.ts`).
+
 ## Voces gratis
 
 Usa la **Web Speech API** del navegador: sin costo, sin claves y sin límites.

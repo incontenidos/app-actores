@@ -1,7 +1,10 @@
-import { useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { characterHue } from '../lib/colors'
+import { MODELS, PIPER_VOICES, piperVoice } from '../lib/piper/catalog'
+import { isModelDownloaded, onDownloadProgress, type DownloadProgress } from '../lib/piper/client'
+import { previewNeural, stopPreview } from '../lib/piper/preview'
 import { speak, stopSpeaking } from '../lib/speech'
-import type { MyLineMode, Settings, VoiceSettings } from '../lib/types'
+import type { AudioRange, MyLineMode, NeuralVoice, Settings, VoiceSettings } from '../lib/types'
 import { VoiceSelect } from './VoiceSelect'
 
 interface Props {
@@ -19,31 +22,24 @@ const MODES: { value: MyLineMode; label: string; hint: string }[] = [
   { value: 'read', label: 'Leerlos también', hint: 'Lee tus parlamentos como los demás (para escuchar la obra entera).' },
 ]
 
-function VoiceControls({
+/** Selector de voz + botón de prueba + tono y velocidad. */
+function VoiceControls<V extends { pitch: number; rate: number }>({
   value,
-  voices,
-  showAll,
+  select,
   onChange,
   onPreview,
   label,
 }: {
-  value: VoiceSettings
-  voices: SpeechSynthesisVoice[]
-  showAll: boolean
-  onChange: (v: VoiceSettings) => void
+  value: V
+  select: ReactNode
+  onChange: (v: V) => void
   onPreview: () => void
   label: string
 }) {
   return (
     <div className="voice-controls">
       <div className="row">
-        <VoiceSelect
-          label={`Voz de ${label}`}
-          value={value.voiceURI}
-          voices={voices}
-          showAll={showAll}
-          onChange={(voiceURI) => onChange({ ...value, voiceURI })}
-        />
+        {select}
         <button className="icon" title="Probar voz" aria-label={`Probar voz de ${label}`} onClick={onPreview}>
           🔊
         </button>
@@ -76,16 +72,92 @@ function VoiceControls({
   )
 }
 
+function NeuralSelect({
+  value,
+  downloaded,
+  onChange,
+  label,
+}: {
+  value: string
+  downloaded: Set<string>
+  onChange: (voice: string) => void
+  label: string
+}) {
+  return (
+    <select aria-label={`Voz de ${label}`} value={value} onChange={(e) => onChange(e.target.value)}>
+      {PIPER_VOICES.map((v) => (
+        <option key={v.key} value={v.key}>
+          {v.label} · {downloaded.has(v.model) ? '✓ descargada' : `${MODELS[v.model].sizeMB} MB`}
+        </option>
+      ))}
+    </select>
+  )
+}
+
+const RANGES: { value: AudioRange; label: string }[] = [
+  { value: 'scene', label: 'La escena' },
+  { value: 'act', label: 'El acto' },
+  { value: 'all', label: 'Toda la obra' },
+]
+
+/** Qué modelos de voz ya están en el dispositivo, y la descarga en curso. */
+function useModelDownloads(active: boolean) {
+  const [downloaded, setDownloaded] = useState<Set<string>>(new Set())
+  const [progress, setProgress] = useState<DownloadProgress | null>(null)
+  const refresh = useCallback(async () => {
+    const found = new Set<string>()
+    for (const id of Object.keys(MODELS)) if (await isModelDownloaded(id).catch(() => false)) found.add(id)
+    setDownloaded(found)
+  }, [])
+  useEffect(() => {
+    if (!active) return
+    // Consulta la caché del worker (sistema externo).
+    // oxlint-disable-next-line react/set-state-in-effect
+    void refresh()
+    return onDownloadProgress((p) => {
+      if (p.total && p.loaded >= p.total) {
+        setProgress(null)
+        setTimeout(() => void refresh(), 500)
+      } else setProgress(p)
+    })
+  }, [active, refresh])
+  return { downloaded, progress }
+}
+
 export function CastPanel({ characters, settings, voices, sampleLine, onChange, onRename }: Props) {
   const [showAll, setShowAll] = useState(false)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [newName, setNewName] = useState('')
+
+  const [previewError, setPreviewError] = useState<string | null>(null)
+  const neural = settings.engine === 'neural'
+  const { downloaded, progress } = useModelDownloads(neural)
 
   const set = (patch: Partial<Settings>) => onChange({ ...settings, ...patch })
   const preview = (text: string, v: VoiceSettings) => {
     stopSpeaking()
     void speak(text, v, voices, settings.globalRate)
   }
+  const previewN = (text: string, v: NeuralVoice) => {
+    stopPreview()
+    setPreviewError(null)
+    previewNeural(text, { ...v, rate: v.rate * settings.globalRate }).catch((e) => {
+      console.error(e)
+      setPreviewError('No se pudo descargar o generar la voz. Revisá la conexión.')
+    })
+  }
+  const neuralSelect = (label: string, value: NeuralVoice, onPick: (v: NeuralVoice) => void) => (
+    <NeuralSelect label={label} value={value.voice} downloaded={downloaded} onChange={(voice) => onPick({ ...value, voice })} />
+  )
+  const systemSelect = (label: string, value: VoiceSettings, onPick: (v: VoiceSettings) => void) => (
+    <VoiceSelect
+      label={`Voz de ${label}`}
+      value={value.voiceURI}
+      voices={voices}
+      showAll={showAll}
+      onChange={(voiceURI) => onPick({ ...value, voiceURI })}
+    />
+  )
 
   return (
     <div className="cast">
@@ -132,20 +204,72 @@ export function CastPanel({ characters, settings, voices, sampleLine, onChange, 
       </section>
 
       <section>
+        <h3>Motor de voz</h3>
+        <fieldset className="engines">
+          <label>
+            <input type="radio" name="engine" checked={!neural} onChange={() => set({ engine: 'system' })} />
+            <span>
+              <strong>Voces del teléfono</strong>
+              <span className="muted small"> Arrancan al instante, pero se cortan si se bloquea la pantalla.</span>
+            </span>
+          </label>
+          <label>
+            <input type="radio" name="engine" checked={neural} onChange={() => set({ engine: 'neural' })} />
+            <span>
+              <strong>Voces neuronales · con pantalla bloqueada</strong>
+              <span className="muted small">
+                {' '}
+                La app arma el audio de la escena y lo podés escuchar con el teléfono bloqueado, como un podcast,
+                manejándolo desde la pantalla de bloqueo o los auriculares. Gratis: la primera vez descarga las voces
+                (~110 MB, mejor con wifi) y quedan guardadas.
+              </span>
+            </span>
+          </label>
+        </fieldset>
+        {neural && (
+          <>
+            <label className="field">
+              Preparar de a…
+              <select value={settings.audioRange} onChange={(e) => set({ audioRange: e.target.value as AudioRange })}>
+                {RANGES.map((r) => (
+                  <option key={r.value} value={r.value}>
+                    {r.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {progress && (
+              <p className="small">
+                Descargando la voz {piperVoice(progress.model).label.split(' (')[0]}…{' '}
+                {Math.round(progress.loaded / 1e6)}
+                {progress.total ? ` de ${Math.round(progress.total / 1e6)}` : ''} MB
+              </p>
+            )}
+            {previewError && <p className="error small">{previewError}</p>}
+          </>
+        )}
+      </section>
+
+      <section>
         <h3>Reparto y voces</h3>
-        {voices.length === 0 && (
+        {!neural && voices.length === 0 && (
           <p className="warning small">
             Este navegador no ofrece voces. Probá con Chrome, Edge o Safari (en Android, instalá "Servicios de voz de
             Google").
           </p>
         )}
-        <label className="check small">
-          <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
-          Mostrar voces de otros idiomas
-        </label>
+        {!neural && (
+          <label className="check small">
+            <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
+            Mostrar voces de otros idiomas
+          </label>
+        )}
         <ul className="characters">
           {characters.map((c) => {
             const v = settings.voices[c.name] ?? { voiceURI: '', pitch: 1, rate: 1 }
+            const nv = settings.neuralVoices[c.name] ?? { voice: PIPER_VOICES[0].key, pitch: 1, rate: 1 }
+            const setN = (x: NeuralVoice) => set({ neuralVoices: { ...settings.neuralVoices, [c.name]: x } })
+            const setS = (x: VoiceSettings) => set({ voices: { ...settings.voices, [c.name]: x } })
             const mine = c.name === settings.myCharacter
             return (
               <li key={c.name} style={{ '--hue': characterHue(c.name) } as CSSProperties}>
@@ -180,14 +304,23 @@ export function CastPanel({ characters, settings, voices, sampleLine, onChange, 
                     {mine && ' · vos'}
                   </span>
                 </div>
-                <VoiceControls
-                  label={c.name}
-                  value={v}
-                  voices={voices}
-                  showAll={showAll}
-                  onChange={(nv) => set({ voices: { ...settings.voices, [c.name]: nv } })}
-                  onPreview={() => preview(sampleLine(c.name), v)}
-                />
+                {neural ? (
+                  <VoiceControls
+                    label={c.name}
+                    value={nv}
+                    select={neuralSelect(c.name, nv, setN)}
+                    onChange={setN}
+                    onPreview={() => previewN(sampleLine(c.name), nv)}
+                  />
+                ) : (
+                  <VoiceControls
+                    label={c.name}
+                    value={v}
+                    select={systemSelect(c.name, v, setS)}
+                    onChange={setS}
+                    onPreview={() => preview(sampleLine(c.name), v)}
+                  />
+                )}
               </li>
             )
           })}
@@ -216,16 +349,24 @@ export function CastPanel({ characters, settings, voices, sampleLine, onChange, 
           />
           Que el narrador lea también las didascalias dentro de los parlamentos
         </label>
-        {(settings.readDirections || settings.readInlineDirections) && (
-          <VoiceControls
-            label="narrador"
-            value={settings.narrator}
-            voices={voices}
-            showAll={showAll}
-            onChange={(narrator) => set({ narrator })}
-            onPreview={() => preview('Se abre el telón. Una sala humilde.', settings.narrator)}
-          />
-        )}
+        {(settings.readDirections || settings.readInlineDirections) &&
+          (neural ? (
+            <VoiceControls
+              label="narrador"
+              value={settings.neuralNarrator}
+              select={neuralSelect('narrador', settings.neuralNarrator, (neuralNarrator) => set({ neuralNarrator }))}
+              onChange={(neuralNarrator) => set({ neuralNarrator })}
+              onPreview={() => previewN('Se abre el telón. Una sala humilde.', settings.neuralNarrator)}
+            />
+          ) : (
+            <VoiceControls
+              label="narrador"
+              value={settings.narrator}
+              select={systemSelect('narrador', settings.narrator, (narrator) => set({ narrator }))}
+              onChange={(narrator) => set({ narrator })}
+              onPreview={() => preview('Se abre el telón. Una sala humilde.', settings.narrator)}
+            />
+          ))}
       </section>
     </div>
   )

@@ -489,6 +489,51 @@ input[type='range'] {
 
 /* Reproductor */
 
+.player-note {
+  flex-basis: 100%;
+  order: -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.player-note progress {
+  flex: 1;
+  min-width: 120px;
+  accent-color: var(--accent);
+}
+
+/* Motor de voz */
+
+.engines {
+  border: none;
+  padding: 0;
+  margin: 0 0 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.engines label {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px;
+  cursor: pointer;
+}
+
+.engines label:has(input:checked) {
+  border-color: var(--accent);
+}
+
+.engines input {
+  margin-top: 4px;
+}
+
 .player {
   position: fixed;
   left: 0;
@@ -496,6 +541,7 @@ input[type='range'] {
   bottom: 0;
   z-index: 20;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 16px;
   padding: 10px 16px calc(10px + env(safe-area-inset-bottom));

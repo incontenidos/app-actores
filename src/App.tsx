@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CastPanel } from './components/CastPanel'
 import { PlayerBar } from './components/PlayerBar'
 import { ScriptView } from './components/ScriptView'
 import { Uploader } from './components/Uploader'
+import { useAudioPlayer } from './hooks/useAudioPlayer'
 import { usePlayer } from './hooks/usePlayer'
 import { charactersOf, normalizeName, stripInlineDirections } from './lib/parser'
 import { assignVoices, loadVoices, speechSupported } from './lib/speech'
 import * as storage from './lib/storage'
+import { assignNeuralVoices } from './lib/track'
 import type { Script, ScriptBlock, Settings } from './lib/types'
 
 const saved = storage.load()
@@ -17,8 +19,26 @@ export default function App() {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
   const [tab, setTab] = useState<'script' | 'cast'>('script')
 
-  const player = usePlayer(script, settings, voices, saved?.position ?? 0)
+  const systemPlayer = usePlayer(script, settings, voices, saved?.position ?? 0)
+  // Voces neuronales: el audio se prepara como archivo y suena con la pantalla bloqueada.
+  const audioPlayer = useAudioPlayer(script, settings, saved?.position ?? 0)
+  const neural = settings.engine === 'neural'
+  const player = neural ? audioPlayer : systemPlayer
   const { current, status, play, pause, resume, goTo } = player
+
+  // Al cambiar de motor, se frena el otro y se sigue desde el mismo lugar.
+  const lastCurrent = useRef(current)
+  useEffect(() => {
+    lastCurrent.current = current
+  }, [current])
+  const engineRef = useRef(settings.engine)
+  useEffect(() => {
+    if (engineRef.current === settings.engine) return
+    engineRef.current = settings.engine
+    const [from, to] = neural ? [systemPlayer, audioPlayer] : [audioPlayer, systemPlayer]
+    from.pause()
+    to.goTo(lastCurrent.current)
+  }, [settings.engine, neural, systemPlayer, audioPlayer])
 
   const characters = useMemo(() => (script ? charactersOf(script) : []), [script])
 
@@ -41,12 +61,21 @@ export default function App() {
   }, [characters, voices])
 
   useEffect(() => {
+    if (characters.length === 0) return
+    // oxlint-disable-next-line react/set-state-in-effect
+    setSettings((s) => {
+      if (characters.every((c) => s.neuralVoices[c.name])) return s
+      return { ...s, neuralVoices: assignNeuralVoices(characters.map((c) => c.name), s.neuralVoices) }
+    })
+  }, [characters])
+
+  useEffect(() => {
     if (script) storage.save({ script, settings, position: current })
   }, [script, settings, current])
 
   const loadScript = (s: Script) => {
     setScript(s)
-    setSettings((prev) => ({ ...prev, voices: {}, myCharacter: '' }))
+    setSettings((prev) => ({ ...prev, voices: {}, neuralVoices: {}, myCharacter: '' }))
     setTab('cast')
   }
 
@@ -72,11 +101,19 @@ export default function App() {
         },
     )
     setSettings((s) => {
-      const voicesMap = { ...s.voices }
       // Si ya existía el personaje destino, se unen y queda su voz.
-      if (!voicesMap[to] && voicesMap[from]) voicesMap[to] = voicesMap[from]
-      delete voicesMap[from]
-      return { ...s, voices: voicesMap, myCharacter: s.myCharacter === from ? to : s.myCharacter }
+      const move = <T,>(map: Record<string, T>) => {
+        const out = { ...map }
+        if (!out[to] && out[from]) out[to] = out[from]
+        delete out[from]
+        return out
+      }
+      return {
+        ...s,
+        voices: move(s.voices),
+        neuralVoices: move(s.neuralVoices),
+        myCharacter: s.myCharacter === from ? to : s.myCharacter,
+      }
     })
   }
 
@@ -162,7 +199,7 @@ export default function App() {
             blocks={script.blocks}
             characters={characters.map((c) => c.name)}
             current={current}
-            status={status}
+            status={status === 'preparing' ? 'idle' : status}
             settings={settings}
             onPlayFrom={(i) => void play(i)}
             onSelect={goTo}
@@ -172,6 +209,9 @@ export default function App() {
       </div>
       <PlayerBar
         status={status}
+        preparing={neural ? audioPlayer.preparing : null}
+        error={neural ? audioPlayer.error : null}
+        lockScreenReady={neural}
         current={current}
         total={script.blocks.length}
         rate={settings.globalRate}
